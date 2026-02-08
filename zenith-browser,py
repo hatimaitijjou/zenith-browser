@@ -1,0 +1,160 @@
+import sys, json, os
+from PyQt5.QtCore import QUrl
+from PyQt5.QtWidgets import (
+    QApplication, QMainWindow, QToolBar, QAction,
+    QLineEdit, QTabWidget, QFileDialog, QListWidget,
+    QDockWidget
+)
+from PyQt5.QtWebEngineWidgets import (
+    QWebEngineView, QWebEngineProfile
+)
+from PyQt5.QtWebEngineCore import QWebEngineUrlRequestInterceptor
+
+# ================== Ad Blocker ==================
+class AdBlocker(QWebEngineUrlRequestInterceptor):
+    def interceptRequest(self, info):
+        blocked = ["ads", "doubleclick", "tracker", "analytics"]
+        url = info.requestUrl().toString().lower()
+        if any(b in url for b in blocked):
+            info.block(True)
+
+# ================== Browser ==================
+class ZenithBrowser(QMainWindow):
+    def __init__(self):
+        super().__init__()
+
+        self.setWindowTitle("ZENITH Browser")
+        self.showMaximized()
+
+        # ---------- Data ----------
+        self.bookmarks_file = "bookmarks.json"
+        self.bookmarks_data = []
+
+        # ---------- Profile ----------
+        profile = QWebEngineProfile.defaultProfile()
+        profile.setHttpUserAgent("ZENITH/1.0 Secure Browser")
+        profile.setUrlRequestInterceptor(AdBlocker())
+        profile.downloadRequested.connect(self.handle_download)
+
+        # ---------- Tabs ----------
+        self.tabs = QTabWidget()
+        self.tabs.setTabsClosable(True)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.currentChanged.connect(self.tab_changed)
+        self.setCentralWidget(self.tabs)
+
+        # ---------- Toolbar ----------
+        nav = QToolBar()
+        self.addToolBar(nav)
+
+        def add_btn(text, func):
+            btn = QAction(text, self)
+            btn.triggered.connect(func)
+            nav.addAction(btn)
+
+        add_btn("⬅", lambda: self.tabs.currentWidget().back())
+        add_btn("➡", lambda: self.tabs.currentWidget().forward())
+        add_btn("🔄", lambda: self.tabs.currentWidget().reload())
+        add_btn("🏠", self.go_home)
+
+        self.urlbar = QLineEdit()
+        self.urlbar.returnPressed.connect(self.navigate)
+        nav.addWidget(self.urlbar)
+
+        add_btn("➕", self.new_tab)
+        add_btn("⭐", self.add_bookmark)
+        add_btn("🌙", self.dark_mode)
+
+        # ---------- Bookmarks ----------
+        self.bookmarks = QListWidget()
+        self.bookmarks.itemClicked.connect(
+            lambda item: self.tabs.currentWidget().setUrl(QUrl(item.text()))
+        )
+        dock = QDockWidget("Bookmarks", self)
+        dock.setWidget(self.bookmarks)
+        self.addDockWidget(1, dock)
+
+        self.load_bookmarks()
+
+        # ---------- First Tab ----------
+        self.new_tab(QUrl("https://www.google.com"))
+
+    # ================= Tabs =================
+    def new_tab(self, qurl=None):
+        if qurl is None:
+            qurl = QUrl("https://www.google.com")
+
+        browser = QWebEngineView()
+        browser.setUrl(qurl)
+
+        i = self.tabs.addTab(browser, "New Tab")
+        self.tabs.setCurrentIndex(i)
+
+        browser.urlChanged.connect(lambda q, b=browser: self.update_url(q, b))
+        browser.loadFinished.connect(
+            lambda _, i=i, b=browser:
+            self.tabs.setTabText(i, b.page().title())
+        )
+
+    def close_tab(self, i):
+        if self.tabs.count() > 1:
+            self.tabs.removeTab(i)
+
+    def tab_changed(self, i):
+        qurl = self.tabs.currentWidget().url()
+        self.update_url(qurl, self.tabs.currentWidget())
+
+    # ================= Navigation =================
+    def navigate(self):
+        url = self.urlbar.text()
+        if not url.startswith("http"):
+            url = "https://" + url
+        self.tabs.currentWidget().setUrl(QUrl(url))
+
+    def update_url(self, qurl, browser):
+        if browser == self.tabs.currentWidget():
+            self.urlbar.setText(qurl.toString())
+
+    def go_home(self):
+        self.tabs.currentWidget().setUrl(QUrl("https://www.google.com"))
+
+    # ================= Downloads =================
+    def handle_download(self, item):
+        path, _ = QFileDialog.getSaveFileName(self, "Save File", item.path())
+        if path:
+            item.setPath(path)
+            item.accept()
+
+    # ================= Bookmarks =================
+    def add_bookmark(self):
+        url = self.tabs.currentWidget().url().toString()
+        if url not in self.bookmarks_data:
+            self.bookmarks_data.append(url)
+            self.bookmarks.addItem(url)
+            self.save_bookmarks()
+
+    def save_bookmarks(self):
+        with open(self.bookmarks_file, "w") as f:
+            json.dump(self.bookmarks_data, f)
+
+    def load_bookmarks(self):
+        if os.path.exists(self.bookmarks_file):
+            with open(self.bookmarks_file) as f:
+                self.bookmarks_data = json.load(f)
+                for url in self.bookmarks_data:
+                    self.bookmarks.addItem(url)
+
+    # ================= Dark Mode =================
+    def dark_mode(self):
+        self.setStyleSheet("""
+            QMainWindow { background-color: #121212; color: white; }
+            QToolBar { background: #1e1e1e; }
+            QLineEdit { background: #2c2c2c; color: white; }
+            QListWidget { background: #1e1e1e; color: white; }
+        """)
+
+# ================= Run =================
+app = QApplication(sys.argv)
+QApplication.setApplicationName("ZENITH Browser")
+window = ZenithBrowser()
+app.exec_()
